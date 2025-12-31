@@ -187,7 +187,7 @@ def main():
     if sys.platform == "win32":
         patch_windows()
     patch_generateRequestHash()
-    logging.root.level = logging.INFO
+    logging.root.level = logging.INFO  # Changed back to INFO
     handler = logging.StreamHandler()
     fmt = "[%(asctime)s][%(levelname)s]%(message)s"
     formatter = logging.Formatter(fmt)

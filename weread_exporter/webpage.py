@@ -29,7 +29,7 @@ class WeReadWebPage(object):
         self._webcache_path = webcache_path or "cache"
         if not os.path.isdir(self._webcache_path):
             os.makedirs(self._webcache_path)
-        self._home_url = "%s/web/bookDetail/%s" % (
+        self._home_url = "%s/web/reader/%s" % (
             self.__class__.root_url,
             book_id,
         )
@@ -49,10 +49,18 @@ class WeReadWebPage(object):
         data = html[pos1 + 1 : pos2 + 1].strip()
         data = json.loads(data)
         book_info = {}
-        book_info["title"] = data["reader"]["bookInfo"]["title"]
-        book_info["author"] = data["reader"]["bookInfo"]["author"]
-        book_info["cover"] = data["reader"]["bookInfo"]["cover"]
-        book_info["intro"] = data["reader"]["bookInfo"]["intro"]
+
+        # Try to get book info from reader.bookInfo first
+        reader_book_info = data.get("reader", {}).get("bookInfo", {})
+
+        # If reader.bookInfo is empty or missing title, try sState.reader.bookInfo
+        if not reader_book_info.get("title"):
+            reader_book_info = data.get("sState", {}).get("reader", {}).get("bookInfo", {})
+
+        book_info["title"] = reader_book_info.get("title", "")
+        book_info["author"] = reader_book_info.get("author", "")
+        book_info["cover"] = reader_book_info.get("cover", "")
+        book_info["intro"] = reader_book_info.get("intro", "")
         book_info["chapters"] = []
         for chapter in data["reader"]["chapterInfos"]:
             chap = {
@@ -186,9 +194,15 @@ class WeReadWebPage(object):
     ):
         logging.info("[%s] Launch url %s" % (self.__class__.__name__, self._home_url))
         chrome = self._check_chrome()
-        args = ["--no-first-run", "--remote-allow-origins=*"]
+        args = [
+            "--no-first-run",
+            "--remote-allow-origins=*",
+            "--disable-blink-features=AutomationControlled",  # 关键：禁用自动化控制标识
+            "--exclude-switches=enable-automation",            # 禁用自动化开关
+            "--disable-infobars",                              # 禁用信息栏
+        ]
         if headless:
-            args.append("--headless")
+            args.append("--headless=new")  # 使用新版 headless 模式
             if sys.platform == "linux" and os.getuid() == 0:
                 args.append("--no-sandbox")
         if use_default_profile:
@@ -205,7 +219,7 @@ class WeReadWebPage(object):
         )
         self._browser = await pyppeteer.launch(
             executablePath=chrome,
-            ignoreDefaultArgs=True,
+            ignoreDefaultArgs=["--enable-automation"],  # 忽略自动化参数
             args=args,
             defaultViewport=None,
             logLevel=logging.INFO,
@@ -213,46 +227,71 @@ class WeReadWebPage(object):
         self._page = (await self._browser.pages())[0]
         await self._page.evaluateOnNewDocument(
             """() => {
-            if (navigator.webdriver) {
-                Object.defineProperty(navigator, 'webdriver', {
-                    get: () => {
-                        console.log('navigator.webdriver is called');
-                        console.trace();
-                        return undefined;
-                    }
-                });
-                var _hasOwnProperty = Object.prototype.hasOwnProperty;
-                Object.prototype.hasOwnProperty = function (key) {
-                    if (key === 'webdriver') {
-                        console.log('hasOwnProperty', key, 'is called');
-                        console.trace();
-                        return false;
-                    }
-                    return _hasOwnProperty.call(this, key);
-                };
-                const originalQuery = navigator.permissions.query;
-                navigator.permissions.query = (parameters) => (
-                    parameters.name === 'notifications' ?
-                    Promise.resolve({ state: Notification.permission }) :
-                    originalQuery(parameters)
-                );
-            }
-            if (navigator.plugins.length === 0) {
-                Object.defineProperty(navigator, 'plugins', {
-                    get: () => [1, 2, 3, 4, 5],
-                });
-                Object.defineProperty(window, 'PluginArray', {
-                    get: () => Array,
-                });
-            }
-            if (navigator.languages.length === 0) {
-                Object.defineProperty(navigator, 'languages', {
-                    get: () => ['en-US', 'en'],
-                });
-            }
-            window.chrome = window.chrome || {
-                runtime: {},
+            // 1. 隐藏 navigator.webdriver
+            Object.defineProperty(navigator, 'webdriver', {
+                get: () => undefined,
+                configurable: true
+            });
+
+            // 2. 隐藏 hasOwnProperty 检测
+            const _hasOwnProperty = Object.prototype.hasOwnProperty;
+            Object.prototype.hasOwnProperty = function (key) {
+                if (key === 'webdriver') return false;
+                return _hasOwnProperty.call(this, key);
             };
+
+            // 3. 伪造 permissions
+            const originalQuery = navigator.permissions.query;
+            navigator.permissions.query = (parameters) => (
+                parameters.name === 'notifications' ?
+                Promise.resolve({ state: Notification.permission }) :
+                originalQuery(parameters)
+            );
+
+            // 4. 伪造 plugins
+            Object.defineProperty(navigator, 'plugins', {
+                get: () => [1, 2, 3, 4, 5],
+                configurable: true
+            });
+
+            // 5. 伪造 languages
+            Object.defineProperty(navigator, 'languages', {
+                get: () => ['zh-CN', 'zh', 'en'],
+                configurable: true
+            });
+
+            // 6. 添加 chrome 对象
+            window.chrome = {
+                runtime: {},
+                loadTimes: function() {},
+                csi: function() {},
+                app: {}
+            };
+
+            // 7. 隐藏 automation 扩展
+            Object.defineProperty(navigator, 'webdriver', {
+                get: () => false,
+                configurable: true
+            });
+
+            // 8. 覆盖 Error.stack 检测
+            const originalError = Error;
+            Error = function(...args) {
+                const error = new originalError(...args);
+                error.stack = error.stack.replace(/at .*evaluateOnNewDocument.*/g, '');
+                return error;
+            };
+            Error.prototype = originalError.prototype;
+
+            // 9. 伪造 outerWidth/outerHeight
+            if (window.outerWidth === 0) {
+                Object.defineProperty(window, 'outerWidth', {
+                    get: () => window.innerWidth
+                });
+                Object.defineProperty(window, 'outerHeight', {
+                    get: () => window.innerHeight
+                });
+            }
         }
         """
         )

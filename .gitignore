@@ -1,10 +1,30 @@
-build/
-cache/
-dist/
-output/
-*.pyc
-*.epub
-*.pdf
-*.md
-*.log
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
 *.egg-info/
+dist/
+build/
+
+# 缓存和输出
+cache/
+output/
+*.log
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# 临时文件
+webpage.html
+screenshot.jpg
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
